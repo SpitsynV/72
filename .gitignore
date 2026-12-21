@@ -1,0 +1,9 @@
+/obj/
+/solver
+/scripts/__pycache__/
+/report/*.aux
+/report/*.log
+/report/*.out
+/report/*.toc
+/report/*.fls
+/report/*.fdb_latexmk
