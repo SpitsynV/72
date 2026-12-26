@@ -210,8 +210,8 @@ SolveResult solve_problem(
     if (steps < 16 || steps > 200000) {
         throw std::invalid_argument("Число шагов должно быть в диапазоне [16, 200000].");
     }
-    if (!std::isfinite(alpha) || alpha < 0.0) {
-        throw std::invalid_argument("Параметр alpha должен быть конечным и неотрицательным.");
+    if (!std::isfinite(alpha)) {
+        throw std::invalid_argument("Параметр alpha должен быть конечным.");
     }
     if (!std::isfinite(residual_tolerance) || residual_tolerance <= 0.0) {
         throw std::invalid_argument("Допустимая невязка должна быть положительной.");
@@ -230,7 +230,8 @@ SolveResult solve_problem(
     int total_newton_iterations = 0;
     int continuation_steps = 0;
     double current_alpha = 0.0;
-    double alpha_step = std::min(0.25, alpha);
+    const double target_alpha = std::abs(alpha);
+    double alpha_step = std::min(0.25, target_alpha);
 
     if (alpha == 0.0 && initial_parameters.has_value()) {
         const NewtonResult corrected =
@@ -241,8 +242,8 @@ SolveResult solve_problem(
         ++continuation_steps;
     }
 
-    while (current_alpha < alpha - 1e-14) {
-        const double next_alpha = std::min(alpha, current_alpha + alpha_step);
+    while (current_alpha < target_alpha - 1e-14) {
+        const double next_alpha = std::min(target_alpha, current_alpha + alpha_step);
         try {
             const NewtonResult corrected =
                 correct_shooting_parameters(

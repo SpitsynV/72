@@ -18,6 +18,11 @@ FIG_DIR = ROOT_DIR / "figures"
 TAB_DIR = ROOT_DIR / "tables"
 REPORT_DIR = ROOT_DIR / "report"
 ALPHA_VALUES = [0.0, 0.1, 1.0, 10.0]
+EXTENDED_ALPHA_VALUES = [
+    11.0, 12.0, 13.0, 13.1,
+    -1.0, -10.0, -11.0, -12.0, -13.0, -13.1,
+    13.2, 13.5, 14.0, 20.0,
+]
 BASE_STEPS = 2048
 STABILITY_PERCENTAGES = [
     -500, -300, -100, -50, -25, -10, -5, 0,
@@ -471,21 +476,164 @@ def write_convergence_table(rows):
     )
 
 
+def run_extended_alpha_experiment(reference_solutions):
+    positive_solutions = {
+        alpha: solution for alpha, solution in reference_solutions.items()
+    }
+    extended_trajectories = {
+        alpha: trajectory
+        for alpha, (_, trajectory) in reference_solutions.items()
+    }
+    rows = []
+
+    for alpha in EXTENDED_ALPHA_VALUES:
+        csv_file = DATA_DIR / f"extended_trajectory_alpha{alpha:g}.csv"
+        metadata, trajectory = run_solver(
+            alpha,
+            BASE_STEPS,
+            csv_file,
+            allow_failure=True,
+        )
+        if trajectory is None:
+            rows.append(
+                {
+                    "alpha": alpha,
+                    "status": "не сошлось",
+                    "initial_acceleration": math.nan,
+                    "initial_jerk": math.nan,
+                    "objective": math.nan,
+                    "residual_inf": math.nan,
+                    "mirror_position_difference": math.nan,
+                    "error": metadata.get("error", ""),
+                }
+            )
+            print(
+                f"[WARN] alpha={alpha:g}: метод продолжения/Ньютона не сошелся"
+            )
+            continue
+
+        extended_trajectories[alpha] = trajectory
+        residual_inf = max(
+            abs(float(metadata["terminal_x_residual"])),
+            abs(float(metadata["terminal_acceleration_residual"])),
+        )
+        mirror_difference = math.nan
+        if alpha < 0:
+            positive_reference = positive_solutions.get(abs(alpha))
+            if positive_reference is None:
+                raise RuntimeError(
+                    f"Отсутствует решение для проверки симметрии "
+                    f"alpha={abs(alpha):g}."
+                )
+            positive_trajectory = positive_reference[1]
+            mirror_difference = max(
+                abs(point["x"] - positive_point["x"])
+                for point, positive_point in zip(trajectory, positive_trajectory)
+            )
+        else:
+            positive_solutions[alpha] = (metadata, trajectory)
+
+        rows.append(
+            {
+                "alpha": alpha,
+                "status": "сошлось",
+                "initial_acceleration": float(metadata["initial_acceleration"]),
+                "initial_jerk": float(metadata["initial_jerk"]),
+                "objective": float(metadata["objective"]),
+                "residual_inf": residual_inf,
+                "mirror_position_difference": mirror_difference,
+                "error": "",
+            }
+        )
+        print(
+            f"[OK] extended alpha={alpha:g}: "
+            f"||F||inf={residual_inf:.2e}"
+        )
+
+    write_csv(
+        TAB_DIR / "extended_alpha.csv",
+        [
+            "alpha",
+            "status",
+            "initial_acceleration",
+            "initial_jerk",
+            "objective",
+            "residual_inf",
+            "mirror_position_difference",
+            "error",
+        ],
+        rows,
+    )
+
+    table_lines = [
+        r"\small",
+        r"\begin{tabular}{crrrrrr}",
+        r"\toprule",
+        r"$\alpha$ & Статус & $\ddot{x}(0)$ & $x^{(3)}(0)$ & "
+        r"$J_\alpha$ & $\|F\|_\infty$ & $\Delta x$ к $+|\alpha|$ \\",
+        r"\midrule",
+    ]
+    for row in rows:
+        if row["status"] != "сошлось":
+            table_lines.append(
+                f'{row["alpha"]:g} & Нет сходимости & -- & -- & -- & -- & -- \\\\'
+            )
+            continue
+        mirror_difference = (
+            f'{row["mirror_position_difference"]:.2e}'
+            if math.isfinite(row["mirror_position_difference"])
+            else "--"
+        )
+        table_lines.append(
+            f'{row["alpha"]:g} & Сошлось & '
+            f'{row["initial_acceleration"]:.5f} & '
+            f'{row["initial_jerk"]:.5f} & '
+            f'{row["objective"]:.7f} & '
+            f'{row["residual_inf"]:.2e} & '
+            f'{mirror_difference} \\\\'
+        )
+    table_lines.extend([r"\bottomrule", r"\end{tabular}", r"\normalsize"])
+    (TAB_DIR / "extended_alpha.tex").write_text(
+        "\n".join(table_lines) + "\n", encoding="utf-8"
+    )
+
+    plot_trajectories(extended_trajectories)
+    return rows
+
+
 def plot_trajectories(trajectories):
     figure, axes = plt.subplots(2, 1, figsize=(8.0, 7.0), sharex=True)
+    magnitudes = sorted({abs(alpha) for alpha in trajectories})
+    colors = {
+        magnitude: plt.get_cmap("tab10")(index % 10)
+        for index, magnitude in enumerate(magnitudes)
+    }
     for alpha, trajectory in trajectories.items():
         time = [row["t"] for row in trajectory]
         position = [row["x"] for row in trajectory]
         acceleration = [row["ddx"] for row in trajectory]
-        axes[0].plot(time, position, label=fr"$\alpha={alpha:g}$")
-        axes[1].plot(time, acceleration, label=fr"$\alpha={alpha:g}$")
+        style = "--" if alpha < 0.0 else "-"
+        axes[0].plot(
+            time,
+            position,
+            label=fr"$\alpha={alpha:g}$",
+            color=colors[abs(alpha)],
+            linestyle=style,
+        )
+        axes[1].plot(
+            time,
+            acceleration,
+            label=fr"$\alpha={alpha:g}$",
+            color=colors[abs(alpha)],
+            linestyle=style,
+        )
 
     axes[0].set_ylabel(r"$x(t)$")
-    axes[0].set_title("Траектории экстремалей")
+    axes[0].set_title("Траектории для основного и расширенного диапазона $\\alpha$")
     axes[0].legend()
     axes[1].set_xlabel(r"$t$")
-    axes[1].set_ylabel(r"$\ddot{x}(t)$")
-    axes[1].set_title("Ускорение")
+    axes[1].set_ylabel(r"$u(t)=\ddot{x}(t)$")
+    axes[1].set_title("Управление")
     figure.savefig(FIG_DIR / "trajectories.png", dpi=180)
     plt.close(figure)
 
@@ -730,6 +878,7 @@ def main(stability_only=False, skip_stability=False):
                 reference_solutions[alpha] = run_solver(
                     alpha, BASE_STEPS, csv_file
                 )
+        run_extended_alpha_experiment(reference_solutions)
         run_initial_guess_stability_experiment(reference_solutions)
         run_residual_tolerance_experiment(reference_solutions)
         compile_report()
@@ -769,7 +918,7 @@ def main(stability_only=False, skip_stability=False):
         )
 
     write_results_table(results)
-    plot_trajectories(trajectories)
+    run_extended_alpha_experiment(reference_solutions)
     run_convergence_experiment(trajectories[10.0])
     if skip_stability:
         print(

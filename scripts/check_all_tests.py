@@ -144,16 +144,23 @@ def check_residual_tolerance():
     )
 
 
-def check_invalid_parameter():
-    result = subprocess.run(
-        [str(SOLVER_BIN), "--alpha", "-1"],
-        cwd=ROOT_DIR,
-        capture_output=True,
-        text=True,
+def check_alpha_sign_symmetry():
+    positive = run_solver(1.0, 512)
+    negative = run_solver(-1.0, 512)
+    max_difference = max(
+        abs(positive[index][key] - negative[index][key])
+        for index in range(len(positive))
+        for key in ["x", "dx", "ddx", "dddx", "cumulative_objective"]
     )
-    if result.returncode == 0:
-        raise AssertionError("Солвер принял недопустимое отрицательное alpha.")
-    print("[OK] отрицательное alpha отклоняется")
+    if max_difference > 1e-10:
+        raise AssertionError(
+            "Решения для alpha=1 и alpha=-1 не совпадают: "
+            f"max difference={max_difference:.3e}"
+        )
+    print(
+        "[OK] alpha=-1 и alpha=1 дают одинаковые траектории, "
+        f"max difference={max_difference:.3e}"
+    )
 
 
 def check_invalid_residual_tolerance():
@@ -180,7 +187,7 @@ def main():
     check_custom_initial_guess()
     check_mesh_convergence()
     check_residual_tolerance()
-    check_invalid_parameter()
+    check_alpha_sign_symmetry()
     check_invalid_residual_tolerance()
     print("\nВсе проверки пройдены.")
 
