@@ -11,7 +11,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kFinalTime = kPi / 2.0;
-constexpr double kResidualTolerance = 1e-10;
 constexpr int kMaxNewtonIterations = 30;
 
 using State = std::array<double, 5>;
@@ -130,12 +129,13 @@ ShootingParameters initial_guess() {
 NewtonResult correct_shooting_parameters(
     double alpha,
     ShootingParameters parameters,
-    int steps
+    int steps,
+    double residual_tolerance
 ) {
     int iterations = 0;
     for (; iterations < kMaxNewtonIterations; ++iterations) {
         const Residual current = evaluate_residual(alpha, parameters, steps);
-        if (current.norm() <= kResidualTolerance) {
+        if (current.norm() <= residual_tolerance) {
             return {parameters, iterations};
         }
 
@@ -193,7 +193,7 @@ NewtonResult correct_shooting_parameters(
     }
 
     const Residual final_residual = evaluate_residual(alpha, parameters, steps);
-    if (final_residual.norm() > kResidualTolerance) {
+    if (final_residual.norm() > residual_tolerance) {
         throw std::runtime_error("Метод Ньютона превысил максимальное число итераций.");
     }
     return {parameters, iterations};
@@ -204,13 +204,17 @@ NewtonResult correct_shooting_parameters(
 SolveResult solve_problem(
     int steps,
     double alpha,
-    std::optional<std::array<double, 2>> initial_parameters
+    std::optional<std::array<double, 2>> initial_parameters,
+    double residual_tolerance
 ) {
     if (steps < 16 || steps > 200000) {
         throw std::invalid_argument("Число шагов должно быть в диапазоне [16, 200000].");
     }
     if (!std::isfinite(alpha) || alpha < 0.0) {
         throw std::invalid_argument("Параметр alpha должен быть конечным и неотрицательным.");
+    }
+    if (!std::isfinite(residual_tolerance) || residual_tolerance <= 0.0) {
+        throw std::invalid_argument("Допустимая невязка должна быть положительной.");
     }
     if (initial_parameters.has_value() &&
         (!std::isfinite((*initial_parameters)[0]) ||
@@ -230,7 +234,8 @@ SolveResult solve_problem(
 
     if (alpha == 0.0 && initial_parameters.has_value()) {
         const NewtonResult corrected =
-            correct_shooting_parameters(alpha, parameters, steps);
+            correct_shooting_parameters(
+                alpha, parameters, steps, residual_tolerance);
         parameters = corrected.parameters;
         total_newton_iterations += corrected.iterations;
         ++continuation_steps;
@@ -240,7 +245,8 @@ SolveResult solve_problem(
         const double next_alpha = std::min(alpha, current_alpha + alpha_step);
         try {
             const NewtonResult corrected =
-                correct_shooting_parameters(next_alpha, parameters, steps);
+                correct_shooting_parameters(
+                    next_alpha, parameters, steps, residual_tolerance);
             parameters = corrected.parameters;
             total_newton_iterations += corrected.iterations;
             ++continuation_steps;

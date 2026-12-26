@@ -27,7 +27,8 @@ struct SolveResult {
 SolveResult solve_problem(
     int steps,
     double alpha,
-    std::optional<std::array<double, 2>> initial_parameters = std::nullopt
+    std::optional<std::array<double, 2>> initial_parameters = std::nullopt,
+    double residual_tolerance = 1e-10
 );
 void save_to_csv(const SolveResult& result, const std::string& filename);
 

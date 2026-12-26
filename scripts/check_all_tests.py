@@ -15,7 +15,7 @@ def build_project():
     subprocess.run(["make"], cwd=ROOT_DIR, check=True)
 
 
-def run_solver(alpha, steps, initial_guess=None):
+def run_solver(alpha, steps, initial_guess=None, residual_tolerance=None):
     with tempfile.TemporaryDirectory(prefix="shooting-test-") as temp_dir:
         csv_file = Path(temp_dir) / "trajectory.csv"
         command = [
@@ -34,6 +34,8 @@ def run_solver(alpha, steps, initial_guess=None):
                     str(initial_guess[1]),
                 ]
             )
+        if residual_tolerance is not None:
+            command.extend(["--residual-tolerance", str(residual_tolerance)])
         command.extend(["--out", str(csv_file)])
         result = subprocess.run(
             command,
@@ -124,6 +126,24 @@ def check_mesh_convergence():
     print("[OK] alpha=10: ошибка траектории убывает при сгущении сетки")
 
 
+def check_residual_tolerance():
+    reference = run_solver(10.0, 2048)
+    relaxed = run_solver(10.0, 2048, residual_tolerance=1e-6)
+    max_position_difference = max(
+        abs(coarse["x"] - fine["x"])
+        for coarse, fine in zip(relaxed, reference)
+    )
+    if max_position_difference > 1e-5:
+        raise AssertionError(
+            "При eps=1e-6 изменилась траектория: "
+            f"max difference={max_position_difference:.3e}"
+        )
+    print(
+        "[OK] eps=1e-6: решение близко к eps=1e-10, "
+        f"max |dx|={max_position_difference:.3e}"
+    )
+
+
 def check_invalid_parameter():
     result = subprocess.run(
         [str(SOLVER_BIN), "--alpha", "-1"],
@@ -134,6 +154,17 @@ def check_invalid_parameter():
     if result.returncode == 0:
         raise AssertionError("Солвер принял недопустимое отрицательное alpha.")
     print("[OK] отрицательное alpha отклоняется")
+
+
+def check_invalid_residual_tolerance():
+    result = subprocess.run(
+        [str(SOLVER_BIN), "--alpha", "1", "--residual-tolerance", "0"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        raise AssertionError("Солвер принял нулевую допустимую невязку.")
+    print("[OK] неположительная допустимая невязка отклоняется")
 
 
 def main():
@@ -148,7 +179,9 @@ def main():
     check_alpha_zero_exact_solution(trajectories[0.0])
     check_custom_initial_guess()
     check_mesh_convergence()
+    check_residual_tolerance()
     check_invalid_parameter()
+    check_invalid_residual_tolerance()
     print("\nВсе проверки пройдены.")
 
 

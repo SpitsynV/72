@@ -25,6 +25,7 @@ STABILITY_PERCENTAGES = [
 ]
 STABILITY_RADII_PERCENTAGES = [5, 10, 25, 50, 100, 300, 500]
 SAME_SOLUTION_TOLERANCE = 1e-6
+RESIDUAL_TOLERANCES = [1e-4, 1e-6, 1e-8, 1e-10]
 
 plt.rcParams["font.size"] = 11
 plt.rcParams["lines.linewidth"] = 2.0
@@ -44,7 +45,14 @@ def build_project():
     print("[OK] Проект успешно собран.")
 
 
-def run_solver(alpha, steps, csv_file, initial_guess=None, allow_failure=False):
+def run_solver(
+    alpha,
+    steps,
+    csv_file,
+    initial_guess=None,
+    residual_tolerance=None,
+    allow_failure=False,
+):
     command = [
         str(SOLVER_BIN),
         "--alpha",
@@ -61,6 +69,8 @@ def run_solver(alpha, steps, csv_file, initial_guess=None, allow_failure=False):
                 str(initial_guess[1]),
             ]
         )
+    if residual_tolerance is not None:
+        command.extend(["--residual-tolerance", str(residual_tolerance)])
     command.extend(["--out", str(csv_file)])
 
     result = subprocess.run(
@@ -515,7 +525,7 @@ def run_convergence_experiment(reference):
 
     figure, axis = plt.subplots(figsize=(7.5, 5.0))
     plot_rows = [row for row in rows if row["max_position_difference"] > 0.0]
-    axis.loglog(
+    axis.semilogx(
         [row["step_size"] for row in plot_rows],
         [row["max_position_difference"] for row in plot_rows],
         marker="o",
@@ -527,6 +537,119 @@ def run_convergence_experiment(reference):
     axis.legend()
     figure.savefig(FIG_DIR / "convergence.png", dpi=180)
     plt.close(figure)
+
+
+def run_residual_tolerance_experiment(reference_solutions):
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="shooting-tolerance-") as temp_dir:
+        temp_dir = Path(temp_dir)
+        for alpha in ALPHA_VALUES:
+            reference_metadata, reference_trajectory = reference_solutions[alpha]
+            reference_acceleration = float(reference_metadata["initial_acceleration"])
+            reference_jerk = float(reference_metadata["initial_jerk"])
+            reference_objective = float(reference_metadata["objective"])
+
+            for tolerance in RESIDUAL_TOLERANCES:
+                csv_file = temp_dir / f"alpha{alpha:g}_eps{tolerance:.0e}.csv"
+                metadata, trajectory = run_solver(
+                    alpha,
+                    BASE_STEPS,
+                    csv_file,
+                    residual_tolerance=tolerance,
+                )
+                residual_inf = max(
+                    abs(float(metadata["terminal_x_residual"])),
+                    abs(float(metadata["terminal_acceleration_residual"])),
+                )
+                acceleration_difference = abs(
+                    float(metadata["initial_acceleration"]) - reference_acceleration
+                )
+                jerk_difference = abs(
+                    float(metadata["initial_jerk"]) - reference_jerk
+                )
+                objective_difference = abs(
+                    float(metadata["objective"]) - reference_objective
+                )
+                position_difference = max(
+                    abs(point["x"] - reference_point["x"])
+                    for point, reference_point in zip(
+                        trajectory, reference_trajectory
+                    )
+                )
+                rows.append(
+                    {
+                        "alpha": alpha,
+                        "epsilon": tolerance,
+                        "epsilon_text": f"{tolerance:.0e}",
+                        "residual_inf": residual_inf,
+                        "initial_acceleration": float(metadata["initial_acceleration"]),
+                        "initial_jerk": float(metadata["initial_jerk"]),
+                        "acceleration_difference": acceleration_difference,
+                        "jerk_difference": jerk_difference,
+                        "objective_difference": objective_difference,
+                        "position_difference": position_difference,
+                        "newton_iterations": int(metadata["newton_iterations"]),
+                    }
+                )
+
+    write_csv(
+        TAB_DIR / "residual_tolerance.csv",
+        [
+            "alpha",
+            "epsilon",
+            "epsilon_text",
+            "residual_inf",
+            "initial_acceleration",
+            "initial_jerk",
+            "acceleration_difference",
+            "jerk_difference",
+            "objective_difference",
+            "position_difference",
+            "newton_iterations",
+        ],
+        rows,
+    )
+
+    table_lines = [
+        r"\begin{tabular}{rrrrrr}",
+        r"\toprule",
+        r"$\alpha$ & $\varepsilon$ & $\|\mathbf F\|_\infty$ & "
+        r"$|s_1-s_{1,\rm ref}|$ & $|s_2-s_{2,\rm ref}|$ & "
+        r"$\max|x-x_{\rm ref}|$ \\",
+        r"\midrule",
+    ]
+    for row in rows:
+        table_lines.append(
+            f'{row["alpha"]:g} & '
+            f'${row["epsilon"]:.0e}$ & '
+            f'{row["residual_inf"]:.2e} & '
+            f'{row["acceleration_difference"]:.2e} & '
+            f'{row["jerk_difference"]:.2e} & '
+            f'{row["position_difference"]:.2e} \\\\'
+        )
+    table_lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "residual_tolerance.tex").write_text(
+        "\n".join(table_lines) + "\n", encoding="utf-8"
+    )
+
+    figure, axes = plt.subplots(2, 2, figsize=(9.0, 7.0), sharex=True)
+    for axis, alpha in zip(axes.flat, ALPHA_VALUES):
+        alpha_rows = [row for row in rows if row["alpha"] == alpha]
+        axis.semilogx(
+            [row["epsilon"] for row in alpha_rows],
+            [row["position_difference"] for row in alpha_rows],
+            marker="o",
+            linewidth=2.0,
+        )
+        axis.set_title(fr"$\alpha={alpha:g}$")
+        axis.set_xlabel(r"$\varepsilon$")
+        axis.set_ylabel(r"$\max |x-x_{\rm ref}|$")
+        axis.grid(True, which="both", alpha=0.3)
+    figure.suptitle("Влияние допустимой невязки Ньютона")
+    figure.tight_layout()
+    figure.savefig(FIG_DIR / "residual_tolerance.png", dpi=180)
+    plt.close(figure)
+    print("[OK] Проверена зависимость решения от допустимой невязки Ньютона.")
 
 
 def compile_report():
@@ -558,6 +681,7 @@ def main(stability_only=False):
                     alpha, BASE_STEPS, csv_file
                 )
         run_initial_guess_stability_experiment(reference_solutions)
+        run_residual_tolerance_experiment(reference_solutions)
         compile_report()
         return
 
@@ -598,6 +722,7 @@ def main(stability_only=False):
     plot_trajectories(trajectories)
     run_convergence_experiment(trajectories[10.0])
     run_initial_guess_stability_experiment(reference_solutions)
+    run_residual_tolerance_experiment(reference_solutions)
     compile_report()
     print("\nГотово: данные — data/, таблицы — tables/, графики — figures/.")
 

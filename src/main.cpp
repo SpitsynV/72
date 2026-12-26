@@ -18,6 +18,7 @@ void print_help() {
               << "  --steps <int>    Число шагов интегрирования RK4 (по умолчанию: 2048)\n"
               << "  --guess-acceleration <double> Начальное ddot{x}(0) для пристрелки\n"
               << "  --guess-jerk <double> Начальное dddot{x}(0) для пристрелки\n"
+              << "  --residual-tolerance <double> Допустимая невязка Ньютона (по умолчанию: 1e-10)\n"
               << "  --out <path>     Путь к выходному CSV-файлу (по умолчанию: output.csv)\n"
               << "  --help           Показать эту справку\n";
 }
@@ -48,6 +49,7 @@ int main(int argc, char* argv[]) {
     std::string out_filename = "output.csv";
     std::optional<double> guess_acceleration;
     std::optional<double> guess_jerk;
+    double residual_tolerance = 1e-10;
 
     try {
         for (int i = 1; i < argc; ++i) {
@@ -69,6 +71,8 @@ int main(int argc, char* argv[]) {
                 guess_acceleration = parse_double(value, arg);
             } else if (arg == "--guess-jerk") {
                 guess_jerk = parse_double(value, arg);
+            } else if (arg == "--residual-tolerance") {
+                residual_tolerance = parse_double(value, arg);
             } else if (arg == "--out") {
                 out_filename = value;
             } else {
@@ -87,7 +91,8 @@ int main(int argc, char* argv[]) {
                 std::array<double, 2>{*guess_acceleration, *guess_jerk};
         }
 
-        const SolveResult result = solve_problem(steps, alpha, initial_parameters);
+        const SolveResult result =
+            solve_problem(steps, alpha, initial_parameters, residual_tolerance);
         save_to_csv(result, out_filename);
 
         std::cout << std::setprecision(16)
