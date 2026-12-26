@@ -638,7 +638,7 @@ def run_extended_alpha_experiment(reference_solutions):
 
 
 def plot_trajectories(trajectories, output_path, plot_title):
-    figure, axes = plt.subplots(2, 1, figsize=(8.0, 7.4), sharex=True)
+    figure, axes = plt.subplots(2, 1, figsize=(8.0, 7.8), sharex=True)
     magnitudes = sorted({abs(alpha) for alpha in trajectories})
     colors = {
         magnitude: plt.get_cmap("tab10")(index % 10)
@@ -674,11 +674,14 @@ def plot_trajectories(trajectories, output_path, plot_title):
         handles,
         labels,
         loc="lower center",
-        ncol=min(5, len(labels)),
+        bbox_to_anchor=(0.5, 0.015),
+        ncol=min(6, len(labels)),
         frameon=False,
-        fontsize=9,
+        fontsize=8.5,
+        columnspacing=1.0,
+        labelspacing=0.4,
     )
-    figure.tight_layout(rect=(0, 0.1, 1, 1))
+    figure.tight_layout(rect=(0, 0.14, 1, 0.98))
     figure.savefig(output_path, dpi=180)
     plt.close(figure)
 
