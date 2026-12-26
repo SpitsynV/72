@@ -4,9 +4,12 @@ import csv
 import math
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import BoundaryNorm, ListedColormap
+from matplotlib.patches import Patch
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 SOLVER_BIN = ROOT_DIR / "solver"
@@ -16,6 +19,12 @@ TAB_DIR = ROOT_DIR / "tables"
 REPORT_DIR = ROOT_DIR / "report"
 ALPHA_VALUES = [0.0, 0.1, 1.0, 10.0]
 BASE_STEPS = 2048
+STABILITY_PERCENTAGES = [
+    -500, -300, -100, -50, -25, -10, -5, 0,
+    5, 10, 25, 50, 100, 300, 500,
+]
+STABILITY_RADII_PERCENTAGES = [5, 10, 25, 50, 100, 300, 500]
+SAME_SOLUTION_TOLERANCE = 1e-6
 
 plt.rcParams["font.size"] = 11
 plt.rcParams["lines.linewidth"] = 2.0
@@ -35,22 +44,37 @@ def build_project():
     print("[OK] Проект успешно собран.")
 
 
-def run_solver(alpha, steps, csv_file):
+def run_solver(alpha, steps, csv_file, initial_guess=None, allow_failure=False):
+    command = [
+        str(SOLVER_BIN),
+        "--alpha",
+        str(alpha),
+        "--steps",
+        str(steps),
+    ]
+    if initial_guess is not None:
+        command.extend(
+            [
+                "--guess-acceleration",
+                str(initial_guess[0]),
+                "--guess-jerk",
+                str(initial_guess[1]),
+            ]
+        )
+    command.extend(["--out", str(csv_file)])
+
     result = subprocess.run(
-        [
-            str(SOLVER_BIN),
-            "--alpha",
-            str(alpha),
-            "--steps",
-            str(steps),
-            "--out",
-            str(csv_file),
-        ],
+        command,
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
+        if allow_failure:
+            return {
+                "returncode": str(result.returncode),
+                "error": result.stderr.strip(),
+            }, None
         raise RuntimeError(
             f"Солвер завершился с кодом {result.returncode} "
             f"(alpha={alpha:g}, steps={steps}):\n{result.stderr}"
@@ -61,12 +85,288 @@ def run_solver(alpha, steps, csv_file):
         if "=" in line:
             key, value = line.split("=", 1)
             metadata[key] = value
+    metadata["returncode"] = str(result.returncode)
     with csv_file.open(newline="", encoding="utf-8") as file:
         trajectory = [
             {key: float(value) for key, value in row.items()}
             for row in csv.DictReader(file)
         ]
     return metadata, trajectory
+
+
+def nominal_initial_guess():
+    final_time = math.pi / 2.0
+    jerk = 3.0 * (
+        5.0 * final_time**4 / 48.0 + 2.0 * final_time - 1.0
+    ) / final_time**3
+    acceleration = final_time**2 / 4.0 - jerk * final_time
+    return acceleration, jerk
+
+
+def run_initial_guess_stability_experiment(reference_solutions):
+    nominal_acceleration, nominal_jerk = nominal_initial_guess()
+    rows = []
+
+    with tempfile.TemporaryDirectory(prefix="shooting-stability-") as temp_dir:
+        temp_dir = Path(temp_dir)
+        for alpha in ALPHA_VALUES:
+            reference_metadata, reference_trajectory = reference_solutions[alpha]
+            reference_acceleration = float(reference_metadata["initial_acceleration"])
+            reference_jerk = float(reference_metadata["initial_jerk"])
+            reference_position = [point["x"] for point in reference_trajectory]
+
+            for delta_acceleration_percent in STABILITY_PERCENTAGES:
+                for delta_jerk_percent in STABILITY_PERCENTAGES:
+                    initial_guess = (
+                        nominal_acceleration
+                        * (1.0 + delta_acceleration_percent / 100.0),
+                        nominal_jerk * (1.0 + delta_jerk_percent / 100.0),
+                    )
+
+                    if delta_acceleration_percent == 0 and delta_jerk_percent == 0:
+                        metadata, trajectory = reference_metadata, reference_trajectory
+                    else:
+                        csv_file = temp_dir / (
+                            f"alpha{alpha:g}_a{delta_acceleration_percent:+d}"
+                            f"_j{delta_jerk_percent:+d}.csv"
+                        )
+                        metadata, trajectory = run_solver(
+                            alpha,
+                            BASE_STEPS,
+                            csv_file,
+                            initial_guess=initial_guess,
+                            allow_failure=True,
+                        )
+
+                    returncode = int(metadata["returncode"])
+                    if trajectory is None:
+                        residual_inf = math.nan
+                        parameter_difference = math.nan
+                        position_difference = math.nan
+                        converged = False
+                        same_solution = False
+                    else:
+                        residual_inf = max(
+                            abs(float(metadata["terminal_x_residual"])),
+                            abs(float(metadata["terminal_acceleration_residual"])),
+                        )
+                        converged = (
+                            returncode == 0
+                            and math.isfinite(residual_inf)
+                            and residual_inf <= 1e-8
+                        )
+                        parameter_difference = max(
+                            abs(
+                                float(metadata["initial_acceleration"])
+                                - reference_acceleration
+                            )
+                            / (1.0 + abs(reference_acceleration)),
+                            abs(float(metadata["initial_jerk"]) - reference_jerk)
+                            / (1.0 + abs(reference_jerk)),
+                        )
+                        position_difference = max(
+                            abs(point["x"] - reference_x)
+                            for point, reference_x in zip(
+                                trajectory, reference_position
+                            )
+                        )
+                        same_solution = (
+                            converged
+                            and parameter_difference <= SAME_SOLUTION_TOLERANCE
+                            and position_difference <= SAME_SOLUTION_TOLERANCE
+                        )
+
+                    rows.append(
+                        {
+                            "alpha": alpha,
+                            "delta_acceleration_percent": delta_acceleration_percent,
+                            "delta_jerk_percent": delta_jerk_percent,
+                            "requested_acceleration": initial_guess[0],
+                            "requested_jerk": initial_guess[1],
+                            "returncode": returncode,
+                            "converged": int(converged),
+                            "same_solution": int(same_solution),
+                            "residual_inf": residual_inf,
+                            "relative_parameter_difference": parameter_difference,
+                            "max_position_difference": position_difference,
+                            "error": metadata.get("error", ""),
+                        }
+                    )
+
+    with tempfile.TemporaryDirectory(prefix="shooting-stress-") as temp_dir:
+        stress_metadata, _ = run_solver(
+            10.0,
+            BASE_STEPS,
+            Path(temp_dir) / "extreme_start.csv",
+            initial_guess=(1e150, 1e150),
+            allow_failure=True,
+        )
+    if int(stress_metadata["returncode"]) == 0:
+        stress_note = (
+            r"\noindent\textit{Дополнительный стресс-тест:} при "
+            r"$\alpha=10$ и старте $(s_1,s_2)=(10^{150},10^{150})$ "
+            r"солвер сошелся. Этот отдельный тест также не доказывает "
+            r"сходимость с любого начального приближения."
+        )
+    else:
+        stress_note = (
+            r"\noindent\textit{Дополнительный стресс-тест:} при "
+            r"$\alpha=10$ и старте $(s_1,s_2)=(10^{150},10^{150})$ "
+            r"солвер не сошелся. Поэтому сходимость с произвольного "
+            r"начального приближения утверждать нельзя."
+        )
+    (TAB_DIR / "initial_guess_stability_note.tex").write_text(
+        stress_note + "\n", encoding="utf-8"
+    )
+
+    write_csv(
+        TAB_DIR / "initial_guess_stability.csv",
+        [
+            "alpha",
+            "delta_acceleration_percent",
+            "delta_jerk_percent",
+            "requested_acceleration",
+            "requested_jerk",
+            "returncode",
+            "converged",
+            "same_solution",
+            "residual_inf",
+            "relative_parameter_difference",
+            "max_position_difference",
+            "error",
+        ],
+        rows,
+    )
+
+    summary = []
+    for alpha in ALPHA_VALUES:
+        alpha_rows = [row for row in rows if row["alpha"] == alpha]
+        stable_radius_percent = 0
+        for radius_percent in STABILITY_RADII_PERCENTAGES:
+            centered_square = [
+                row
+                for row in alpha_rows
+                if abs(row["delta_acceleration_percent"]) <= radius_percent
+                and abs(row["delta_jerk_percent"]) <= radius_percent
+            ]
+            expected_axis_points = sum(
+                abs(value) <= radius_percent for value in STABILITY_PERCENTAGES
+            )
+            expected_points = expected_axis_points**2
+            if (
+                len(centered_square) == expected_points
+                and all(row["same_solution"] for row in centered_square)
+            ):
+                stable_radius_percent = radius_percent
+            else:
+                break
+
+        same_solution_count = sum(row["same_solution"] for row in alpha_rows)
+        summary.append(
+            {
+                "alpha": alpha,
+                "same_solution_count": same_solution_count,
+                "total_count": len(alpha_rows),
+                "stable_radius_percent": stable_radius_percent,
+            }
+        )
+
+    table_lines = [
+        r"\begin{tabular}{rrr}",
+        r"\toprule",
+        r"$\alpha$ & Совпадение с базовой экстремаль (из 225) & "
+        r"Проверенный радиус квадрата, \% \\",
+        r"\midrule",
+    ]
+    for row in summary:
+        table_lines.append(
+            f'{row["alpha"]:g} & '
+            f'{row["same_solution_count"]}/{row["total_count"]} & '
+            f'{row["stable_radius_percent"]}\\% \\\\'
+        )
+    table_lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "initial_guess_stability.tex").write_text(
+        "\n".join(table_lines) + "\n", encoding="utf-8"
+    )
+
+    colormap = ListedColormap(["#d95f5f", "#2ca25f", "#f0ad4e"])
+    normalization = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], colormap.N)
+    figure, axes = plt.subplots(2, 2, figsize=(10.0, 7.5), sharex=True, sharey=True)
+    figure.set_layout_engine("none")
+    tick_indices = [0, 4, 7, 10, 14]
+    for axis, alpha in zip(axes.flat, ALPHA_VALUES):
+        alpha_rows = [row for row in rows if row["alpha"] == alpha]
+        lookup = {
+            (
+                row["delta_acceleration_percent"],
+                row["delta_jerk_percent"],
+            ): row
+            for row in alpha_rows
+        }
+        grid = []
+        for delta_jerk_percent in STABILITY_PERCENTAGES:
+            grid_row = []
+            for delta_acceleration_percent in STABILITY_PERCENTAGES:
+                row = lookup[(delta_acceleration_percent, delta_jerk_percent)]
+                if not row["converged"]:
+                    status = 0
+                elif row["same_solution"]:
+                    status = 1
+                else:
+                    status = 2
+                grid_row.append(status)
+            grid.append(grid_row)
+
+        axis.imshow(
+            grid,
+            origin="lower",
+            interpolation="nearest",
+            cmap=colormap,
+            norm=normalization,
+            aspect="equal",
+        )
+        axis.set_title(fr"$\alpha={alpha:g}$")
+        axis.set_xticks(
+            tick_indices,
+            labels=[str(STABILITY_PERCENTAGES[index]) for index in tick_indices],
+        )
+        axis.set_yticks(
+            tick_indices,
+            labels=[str(STABILITY_PERCENTAGES[index]) for index in tick_indices],
+        )
+        axis.set_xticks(
+            [index - 0.5 for index in range(len(STABILITY_PERCENTAGES) + 1)],
+            minor=True,
+        )
+        axis.set_yticks(
+            [index - 0.5 for index in range(len(STABILITY_PERCENTAGES) + 1)],
+            minor=True,
+        )
+        axis.grid(which="minor", color="white", linewidth=0.4)
+        axis.tick_params(which="minor", bottom=False, left=False)
+
+    figure.subplots_adjust(
+        left=0.13, right=0.98, bottom=0.22, top=0.95, wspace=0.12, hspace=0.22
+    )
+    figure.supxlabel(
+        r"Изменение начального ускорения $\delta_1$, %", y=0.12
+    )
+    figure.supylabel(r"Изменение начального рывка $\delta_2$, %", x=0.045)
+    legend_handles = [
+        Patch(facecolor="#d95f5f", label="Нет сходимости"),
+        Patch(facecolor="#2ca25f", label="Та же экстремаль"),
+        Patch(facecolor="#f0ad4e", label="Другое решение"),
+    ]
+    figure.legend(
+        handles=legend_handles,
+        loc="lower center",
+        bbox_to_anchor=(0.55, 0.025),
+        ncol=3,
+        frameon=False,
+    )
+    figure.savefig(FIG_DIR / "initial_guess_stability.png", dpi=180)
+    plt.close(figure)
+    print("[OK] Проверена устойчивость пристрелки к начальным параметрам.")
 
 
 def write_csv(filename, fieldnames, rows):
@@ -245,9 +545,22 @@ def compile_report():
     print("[OK] PDF-отчет собран: report/report.pdf")
 
 
-def main():
+def main(stability_only=False):
     ensure_directories()
     build_project()
+    if stability_only:
+        reference_solutions = {}
+        with tempfile.TemporaryDirectory(prefix="shooting-reference-") as temp_dir:
+            temp_dir = Path(temp_dir)
+            for alpha in ALPHA_VALUES:
+                csv_file = temp_dir / f"reference_alpha{alpha:g}.csv"
+                reference_solutions[alpha] = run_solver(
+                    alpha, BASE_STEPS, csv_file
+                )
+        run_initial_guess_stability_experiment(reference_solutions)
+        compile_report()
+        return
+
     subprocess.run(
         ["python3", "scripts/check_all_tests.py"],
         cwd=ROOT_DIR,
@@ -256,10 +569,12 @@ def main():
 
     results = []
     trajectories = {}
+    reference_solutions = {}
     for alpha in ALPHA_VALUES:
         csv_file = DATA_DIR / f"trajectory_alpha{alpha:g}.csv"
         metadata, trajectory = run_solver(alpha, BASE_STEPS, csv_file)
         trajectories[alpha] = trajectory
+        reference_solutions[alpha] = (metadata, trajectory)
         results.append(
             {
                 "alpha": alpha,
@@ -282,9 +597,19 @@ def main():
     write_results_table(results)
     plot_trajectories(trajectories)
     run_convergence_experiment(trajectories[10.0])
+    run_initial_guess_stability_experiment(reference_solutions)
     compile_report()
     print("\nГотово: данные — data/, таблицы — tables/, графики — figures/.")
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Сборка расчетов и отчета.")
+    parser.add_argument(
+        "--stability-only",
+        action="store_true",
+        help="Выполнить только эксперимент устойчивости начальных параметров.",
+    )
+    arguments = parser.parse_args()
+    main(stability_only=arguments.stability_only)

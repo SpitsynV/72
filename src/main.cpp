@@ -1,9 +1,11 @@
 #include "shooting.hpp"
 
+#include <array>
 #include <cmath>
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -14,6 +16,8 @@ void print_help() {
               << "Опции:\n"
               << "  --alpha <double> Параметр задачи (alpha >= 0; по умолчанию: 0.0)\n"
               << "  --steps <int>    Число шагов интегрирования RK4 (по умолчанию: 2048)\n"
+              << "  --guess-acceleration <double> Начальное ddot{x}(0) для пристрелки\n"
+              << "  --guess-jerk <double> Начальное dddot{x}(0) для пристрелки\n"
               << "  --out <path>     Путь к выходному CSV-файлу (по умолчанию: output.csv)\n"
               << "  --help           Показать эту справку\n";
 }
@@ -42,6 +46,8 @@ int main(int argc, char* argv[]) {
     double alpha = 0.0;
     int steps = 2048;
     std::string out_filename = "output.csv";
+    std::optional<double> guess_acceleration;
+    std::optional<double> guess_jerk;
 
     try {
         for (int i = 1; i < argc; ++i) {
@@ -59,6 +65,10 @@ int main(int argc, char* argv[]) {
                 alpha = parse_double(value, arg);
             } else if (arg == "--steps") {
                 steps = parse_int(value, arg);
+            } else if (arg == "--guess-acceleration") {
+                guess_acceleration = parse_double(value, arg);
+            } else if (arg == "--guess-jerk") {
+                guess_jerk = parse_double(value, arg);
             } else if (arg == "--out") {
                 out_filename = value;
             } else {
@@ -66,7 +76,18 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const SolveResult result = solve_problem(steps, alpha);
+        if (guess_acceleration.has_value() != guess_jerk.has_value()) {
+            throw std::invalid_argument(
+                "Начальные параметры пристрелки нужно задавать вместе.");
+        }
+
+        std::optional<std::array<double, 2>> initial_parameters;
+        if (guess_acceleration.has_value()) {
+            initial_parameters =
+                std::array<double, 2>{*guess_acceleration, *guess_jerk};
+        }
+
+        const SolveResult result = solve_problem(steps, alpha, initial_parameters);
         save_to_csv(result, out_filename);
 
         std::cout << std::setprecision(16)

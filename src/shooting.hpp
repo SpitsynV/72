@@ -2,6 +2,7 @@
 #define SHOOTING_HPP
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,11 @@ struct SolveResult {
     std::vector<TrajectoryPoint> trajectory;
 };
 
-SolveResult solve_problem(int steps, double alpha);
+SolveResult solve_problem(
+    int steps,
+    double alpha,
+    std::optional<std::array<double, 2>> initial_parameters = std::nullopt
+);
 void save_to_csv(const SolveResult& result, const std::string& filename);
 
 #endif

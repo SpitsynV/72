@@ -15,19 +15,28 @@ def build_project():
     subprocess.run(["make"], cwd=ROOT_DIR, check=True)
 
 
-def run_solver(alpha, steps):
+def run_solver(alpha, steps, initial_guess=None):
     with tempfile.TemporaryDirectory(prefix="shooting-test-") as temp_dir:
         csv_file = Path(temp_dir) / "trajectory.csv"
+        command = [
+            str(SOLVER_BIN),
+            "--alpha",
+            str(alpha),
+            "--steps",
+            str(steps),
+        ]
+        if initial_guess is not None:
+            command.extend(
+                [
+                    "--guess-acceleration",
+                    str(initial_guess[0]),
+                    "--guess-jerk",
+                    str(initial_guess[1]),
+                ]
+            )
+        command.extend(["--out", str(csv_file)])
         result = subprocess.run(
-            [
-                str(SOLVER_BIN),
-                "--alpha",
-                str(alpha),
-                "--steps",
-                str(steps),
-                "--out",
-                str(csv_file),
-            ],
+            command,
             cwd=ROOT_DIR,
             capture_output=True,
             text=True,
@@ -83,6 +92,21 @@ def check_alpha_zero_exact_solution(trajectory):
     print(f"[OK] alpha=0: точное полиномиальное решение, max error={max_error:.3e}")
 
 
+def check_custom_initial_guess():
+    final_time = math.pi / 2.0
+    jerk = 3.0 * (
+        5.0 * final_time**4 / 48.0 + 2.0 * final_time - 1.0
+    ) / final_time**3
+    acceleration = final_time**2 / 4.0 - jerk * final_time
+    trajectory = run_solver(
+        0.0,
+        512,
+        initial_guess=(acceleration * 1.05, jerk * 0.95),
+    )
+    check_finite_values(trajectory, 0.0)
+    print("[OK] заданное начальное приближение уточняется при alpha=0")
+
+
 def check_mesh_convergence():
     reference = run_solver(10.0, 2048)
     errors = []
@@ -122,6 +146,7 @@ def main():
         print(f"[OK] alpha={alpha:g}: граничные условия выполнены")
 
     check_alpha_zero_exact_solution(trajectories[0.0])
+    check_custom_initial_guess()
     check_mesh_convergence()
     check_invalid_parameter()
     print("\nВсе проверки пройдены.")

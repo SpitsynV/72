@@ -201,20 +201,40 @@ NewtonResult correct_shooting_parameters(
 
 } // namespace
 
-SolveResult solve_problem(int steps, double alpha) {
+SolveResult solve_problem(
+    int steps,
+    double alpha,
+    std::optional<std::array<double, 2>> initial_parameters
+) {
     if (steps < 16 || steps > 200000) {
         throw std::invalid_argument("Число шагов должно быть в диапазоне [16, 200000].");
     }
     if (!std::isfinite(alpha) || alpha < 0.0) {
         throw std::invalid_argument("Параметр alpha должен быть конечным и неотрицательным.");
     }
+    if (initial_parameters.has_value() &&
+        (!std::isfinite((*initial_parameters)[0]) ||
+         !std::isfinite((*initial_parameters)[1]))) {
+        throw std::invalid_argument("Начальные параметры пристрелки должны быть конечными.");
+    }
 
     const auto start_time = std::chrono::steady_clock::now();
     ShootingParameters parameters = initial_guess();
+    if (initial_parameters.has_value()) {
+        parameters = {(*initial_parameters)[0], (*initial_parameters)[1]};
+    }
     int total_newton_iterations = 0;
     int continuation_steps = 0;
     double current_alpha = 0.0;
     double alpha_step = std::min(0.25, alpha);
+
+    if (alpha == 0.0 && initial_parameters.has_value()) {
+        const NewtonResult corrected =
+            correct_shooting_parameters(alpha, parameters, steps);
+        parameters = corrected.parameters;
+        total_newton_iterations += corrected.iterations;
+        ++continuation_steps;
+    }
 
     while (current_alpha < alpha - 1e-14) {
         const double next_alpha = std::min(alpha, current_alpha + alpha_step);
