@@ -120,6 +120,13 @@ def run_initial_guess_stability_experiment(reference_solutions):
     with tempfile.TemporaryDirectory(prefix="shooting-stability-") as temp_dir:
         temp_dir = Path(temp_dir)
         for alpha in ALPHA_VALUES:
+            total_trials = len(STABILITY_PERCENTAGES) ** 2
+            completed_trials = 0
+            print(
+                f"[INFO] Устойчивость начального приближения: "
+                f"alpha={alpha:g}, 0/{total_trials}",
+                flush=True,
+            )
             reference_metadata, reference_trajectory = reference_solutions[alpha]
             reference_acceleration = float(reference_metadata["initial_acceleration"])
             reference_jerk = float(reference_metadata["initial_jerk"])
@@ -202,6 +209,14 @@ def run_initial_guess_stability_experiment(reference_solutions):
                             "error": metadata.get("error", ""),
                         }
                     )
+                    completed_trials += 1
+                    if completed_trials % 25 == 0 or completed_trials == total_trials:
+                        print(
+                            f"[INFO] Устойчивость начального приближения: "
+                            f"alpha={alpha:g}, "
+                            f"{completed_trials}/{total_trials}",
+                            flush=True,
+                        )
 
     with tempfile.TemporaryDirectory(prefix="shooting-stress-") as temp_dir:
         stress_metadata, _ = run_solver(
