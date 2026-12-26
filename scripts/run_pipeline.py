@@ -518,6 +518,7 @@ def run_extended_alpha_experiment(reference_solutions):
             abs(float(metadata["terminal_acceleration_residual"])),
         )
         mirror_difference = math.nan
+        mirror_control_difference = math.nan
         if alpha < 0:
             positive_reference = positive_solutions.get(abs(alpha))
             if positive_reference is None:
@@ -530,6 +531,16 @@ def run_extended_alpha_experiment(reference_solutions):
                 abs(point["x"] - positive_point["x"])
                 for point, positive_point in zip(trajectory, positive_trajectory)
             )
+            mirror_control_difference = max(
+                abs(point["ddx"] - positive_point["ddx"])
+                for point, positive_point in zip(trajectory, positive_trajectory)
+            )
+            if max(mirror_difference, mirror_control_difference) > 1e-10:
+                raise RuntimeError(
+                    f"Нарушена симметрия alpha=±{abs(alpha):g}: "
+                    f"max |Δx|={mirror_difference:.3e}, "
+                    f"max |Δu|={mirror_control_difference:.3e}."
+                )
         else:
             positive_solutions[alpha] = (metadata, trajectory)
 
@@ -606,11 +617,18 @@ def run_extended_alpha_experiment(reference_solutions):
         FIG_DIR / "trajectories.png",
         "Основной набор параметров",
     )
-    extended_only_trajectories = {
-        alpha: extended_trajectories[alpha]
-        for alpha in EXTENDED_ALPHA_VALUES
-        if alpha in extended_trajectories
-    }
+    extended_plot_alphas = []
+    for alpha in EXTENDED_ALPHA_VALUES:
+        if alpha > 0.0:
+            extended_plot_alphas.append(alpha)
+        elif alpha < 0.0:
+            extended_plot_alphas.extend((abs(alpha), alpha))
+    extended_only_trajectories = {}
+    for alpha in extended_plot_alphas:
+        if alpha < 0.0:
+            extended_only_trajectories[alpha] = extended_trajectories[alpha]
+        elif alpha in positive_solutions:
+            extended_only_trajectories[alpha] = positive_solutions[alpha][1]
     plot_trajectories(
         extended_only_trajectories,
         FIG_DIR / "extended_trajectories.png",
