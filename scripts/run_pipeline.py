@@ -597,12 +597,30 @@ def run_extended_alpha_experiment(reference_solutions):
         "\n".join(table_lines) + "\n", encoding="utf-8"
     )
 
-    plot_trajectories(extended_trajectories)
+    main_trajectories = {
+        alpha: trajectory
+        for alpha, (_, trajectory) in reference_solutions.items()
+    }
+    plot_trajectories(
+        main_trajectories,
+        FIG_DIR / "trajectories.png",
+        "Основной набор параметров",
+    )
+    extended_only_trajectories = {
+        alpha: extended_trajectories[alpha]
+        for alpha in EXTENDED_ALPHA_VALUES
+        if alpha in extended_trajectories
+    }
+    plot_trajectories(
+        extended_only_trajectories,
+        FIG_DIR / "extended_trajectories.png",
+        "Расширенный набор параметров",
+    )
     return rows
 
 
-def plot_trajectories(trajectories):
-    figure, axes = plt.subplots(2, 1, figsize=(8.0, 7.0), sharex=True)
+def plot_trajectories(trajectories, output_path, plot_title):
+    figure, axes = plt.subplots(2, 1, figsize=(8.0, 7.4), sharex=True)
     magnitudes = sorted({abs(alpha) for alpha in trajectories})
     colors = {
         magnitude: plt.get_cmap("tab10")(index % 10)
@@ -629,12 +647,21 @@ def plot_trajectories(trajectories):
         )
 
     axes[0].set_ylabel(r"$x(t)$")
-    axes[0].set_title("Траектории для основного и расширенного диапазона $\\alpha$")
-    axes[0].legend()
+    axes[0].set_title(fr"$x(t)$ — {plot_title}")
     axes[1].set_xlabel(r"$t$")
     axes[1].set_ylabel(r"$u(t)=\ddot{x}(t)$")
-    axes[1].set_title("Управление")
-    figure.savefig(FIG_DIR / "trajectories.png", dpi=180)
+    axes[1].set_title(r"$u(t)=\ddot{x}(t)$")
+    handles, labels = axes[0].get_legend_handles_labels()
+    figure.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=min(5, len(labels)),
+        frameon=False,
+        fontsize=9,
+    )
+    figure.tight_layout(rect=(0, 0.1, 1, 1))
+    figure.savefig(output_path, dpi=180)
     plt.close(figure)
 
 
