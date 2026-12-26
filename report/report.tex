@@ -7,6 +7,7 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{geometry}
+\usepackage{float}
 \usepackage{hyperref}
 \geometry{top=2cm,bottom=2cm,left=2.5cm,right=1.5cm}
 \hypersetup{
@@ -392,13 +393,13 @@ $\|\mathbf{F}\|_\infty\leq 10^{-8}$. Сошедшееся решение счи�
 сходимости во всей непрерывной окрестности.
 \input{tables/initial_guess_stability_note.tex}
 
-\begin{table}[ht]
+\begin{table}[H]
     \centering
     \caption{Устойчивость метода пристрелки к начальному приближению}
     \input{tables/initial_guess_stability.tex}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[H]
     \centering
     \includegraphics[width=0.88\textwidth]{figures/initial_guess_stability.png}
     \caption{Сходимость при возмущении начального ускорения и рывка
@@ -444,13 +445,13 @@ $10^{-4}$ отклонение на траектории остается пор
 $\alpha=1$ и $10^{-8}$ для $\alpha=10$, поэтому основным расчетным
 критерием обоснованно остается $10^{-10}$.
 
-\begin{table}[ht]
+\begin{table}[H]
     \centering
     \caption{Изменение решения при уменьшении допустимой невязки}
     \input{tables/residual_tolerance.tex}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[H]
     \centering
     \includegraphics[width=0.88\textwidth]{figures/residual_tolerance.png}
     \caption{Максимальное отклонение траектории от базового решения
@@ -463,20 +464,20 @@ $\alpha=1$ и $10^{-8}$ для $\alpha=10$, поэтому основным ра
 начальные параметры пристрелки, значение функционала, конечная невязка и
 время вычисления.
 
-\begin{table}[ht]
+\begin{table}[H]
     \centering
     \caption{Результаты решения краевой задачи}
     \input{tables/results.tex}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[H]
     \centering
     \includegraphics[width=0.88\textwidth]{figures/trajectories.png}
     \caption{Экстремали и соответствующие ускорения для заданных значений
     параметра $\alpha$.}
 \end{figure}
 
-\begin{figure}[ht]
+\begin{figure}[H]
     \centering
     \includegraphics[width=0.78\textwidth]{figures/convergence.png}
     \caption{Сходимость траектории при сгущении сетки для $\alpha=10$.

@@ -381,7 +381,7 @@ def run_initial_guess_stability_experiment(reference_solutions):
 
 def write_csv(filename, fieldnames, rows):
     with filename.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=fieldnames)
+        writer = csv.DictWriter(file, fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -429,7 +429,7 @@ def write_results_table(results):
 def write_convergence_table(rows):
     lines = [
         r"\subsection{Оценка сходимости}",
-        r"\begin{table}[ht]",
+        r"\begin{table}[H]",
         r"    \centering",
         r"    \caption{Сходимость траектории для $\alpha=10$}",
         r"    \begin{tabular}{rrrr}",
@@ -658,13 +658,33 @@ def compile_report():
         print("[INFO] pdflatex не найден; LaTeX-отчет находится в report/report.tex.")
         return
     for _ in range(2):
-        subprocess.run(
+        result = subprocess.run(
             [pdflatex, "-interaction=nonstopmode", "-halt-on-error",
              "-output-directory=report", "report/report.tex"],
             cwd=ROOT_DIR,
-            check=True,
-            stdout=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
         )
+        if result.returncode != 0:
+            log_path = REPORT_DIR / "report.log"
+            log_text = (
+                log_path.read_text(encoding="utf-8", errors="replace")
+                if log_path.exists()
+                else result.stdout + result.stderr
+            )
+            log_lines = log_text.splitlines()
+            error_index = next(
+                (index for index, line in enumerate(log_lines) if line.startswith("!")),
+                None,
+            )
+            if error_index is not None:
+                details = "\n".join(log_lines[error_index : error_index + 12])
+            else:
+                details = "\n".join(log_lines[-30:])
+            raise RuntimeError(
+                f"pdflatex завершился с кодом {result.returncode}. "
+                f"Диагностика из {log_path}:\n{details}"
+            )
     print("[OK] PDF-отчет собран: report/report.pdf")
 
 
