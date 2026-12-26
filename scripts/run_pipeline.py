@@ -681,7 +681,7 @@ def plot_trajectories(trajectories, output_path, plot_title):
         columnspacing=1.0,
         labelspacing=0.4,
     )
-    figure.tight_layout(rect=(0, 0.14, 1, 0.98))
+    figure.tight_layout(rect=(0, 0.27, 1, 0.98))
     figure.savefig(output_path, dpi=180)
     plt.close(figure)
 
