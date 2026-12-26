@@ -703,9 +703,24 @@ def compile_report():
     print("[OK] PDF-отчет собран: report/report.pdf")
 
 
-def main(stability_only=False):
+def main(stability_only=False, skip_stability=False):
     ensure_directories()
     build_project()
+    stability_outputs = [
+        TAB_DIR / "initial_guess_stability.tex",
+        TAB_DIR / "initial_guess_stability_note.tex",
+        FIG_DIR / "initial_guess_stability.png",
+    ]
+    if skip_stability:
+        missing_outputs = [path for path in stability_outputs if not path.exists()]
+        if missing_outputs:
+            missing_list = ", ".join(str(path.relative_to(ROOT_DIR)) for path in missing_outputs)
+            raise FileNotFoundError(
+                "Нельзя пропустить тест устойчивости: отсутствуют результаты "
+                f"{missing_list}. Сначала выполните "
+                "`python3 scripts/run_pipeline.py --stability-only`."
+            )
+
     if stability_only:
         reference_solutions = {}
         with tempfile.TemporaryDirectory(prefix="shooting-reference-") as temp_dir:
@@ -756,7 +771,13 @@ def main(stability_only=False):
     write_results_table(results)
     plot_trajectories(trajectories)
     run_convergence_experiment(trajectories[10.0])
-    run_initial_guess_stability_experiment(reference_solutions)
+    if skip_stability:
+        print(
+            "[INFO] Тест устойчивости начального приближения пропущен; "
+            "в отчет включаются ранее сохраненные результаты."
+        )
+    else:
+        run_initial_guess_stability_experiment(reference_solutions)
     run_residual_tolerance_experiment(reference_solutions)
     compile_report()
     print("\nГотово: данные — data/, таблицы — tables/, графики — figures/.")
@@ -766,10 +787,19 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Сборка расчетов и отчета.")
-    parser.add_argument(
+    experiment_group = parser.add_mutually_exclusive_group()
+    experiment_group.add_argument(
         "--stability-only",
         action="store_true",
         help="Выполнить только эксперимент устойчивости начальных параметров.",
     )
+    experiment_group.add_argument(
+        "--skip-stability",
+        action="store_true",
+        help="Пропустить длительный тест сетки начальных параметров.",
+    )
     arguments = parser.parse_args()
-    main(stability_only=arguments.stability_only)
+    main(
+        stability_only=arguments.stability_only,
+        skip_stability=arguments.skip_stability,
+    )
